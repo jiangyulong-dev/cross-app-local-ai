@@ -1,0 +1,104 @@
+name: Build macOS app
+
+# Builds an unsigned (ad-hoc signed) Release FastLang.app on a GitHub-hosted
+# macOS runner and uploads it as a workflow artifact. No Apple Developer
+# account, certificates or secrets are required.
+#
+# Trigger: push to main, or run manually from the Actions tab.
+# Result:  Actions run -> Artifacts -> FastLang-macos-<sha>.zip
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select the newest available Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Show toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          sw_vers
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/derived/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Generate Xcode project
+        run: make generate
+
+      - name: Resolve SwiftPM dependencies
+        run: |
+          xcodebuild \
+            -project FastLang.xcodeproj \
+            -scheme FastLang \
+            -configuration Release \
+            -derivedDataPath build/derived \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -resolvePackageDependencies
+
+      - name: Patch LocalLLMClient for Release linkage
+        run: ./Tools/patch_llm_client.sh
+
+      - name: Build Release app
+        run: |
+          xcodebuild \
+            -project FastLang.xcodeproj \
+            -scheme FastLang \
+            -configuration Release \
+            -derivedDataPath build/derived \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            -onlyUsePackageVersionsFromResolvedFile \
+            ONLY_ACTIVE_ARCH=YES \
+            TELEMETRY_API_DOMAIN="" \
+            TELEMETRY_API_TOKEN="" \
+            build
+
+      - name: Verify and package the app
+        run: |
+          APP="build/derived/Build/Products/Release/FastLang.app"
+          test -d "$APP" || { echo "FastLang.app not found at $APP"; exit 1; }
+          echo "== codesign =="
+          codesign -dv "$APP" 2>&1 || true
+          echo "== architecture =="
+          lipo -archs "$APP/Contents/MacOS/FastLang" || true
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "FastLang-macos-${GITHUB_SHA::7}.zip"
+          ls -lh "FastLang-macos-${GITHUB_SHA::7}.zip"
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastLang-macos-${{ github.sha }}
+          path: FastLang-macos-*.zip
+          retention-days: 14
