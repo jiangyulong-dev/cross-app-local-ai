@@ -1,11 +1,20 @@
 name: Build macOS app
 
-# Builds an unsigned (ad-hoc signed) Release FastLang.app on a GitHub-hosted
-# macOS runner and uploads it as a workflow artifact. No Apple Developer
+# Builds an unsigned (ad-hoc signed) Release FastLang.app on GitHub-hosted
+# macOS runners and uploads it as a workflow artifact. No Apple Developer
 # account, certificates or secrets are required.
 #
 # Trigger: push to main, or run manually from the Actions tab.
-# Result:  Actions run -> Artifacts -> FastLang-macos-<sha>.zip
+# Result:  Actions run -> Artifacts -> FastLang-macos-*.zip
+#
+# Why a matrix: GitHub-hosted macOS runner pools are periodically congested
+# (a job can sit queued for ~15 minutes and then be cancelled without ever
+# being assigned a machine). The arm64 pool and the Intel pool are separate,
+# so we ask both in parallel and keep whichever finishes first:
+#   - intel-cross : macos-15-intel, cross-compiles arm64 (ARCHS=arm64)
+#   - arm64-native: macos-26 (Apple Silicon), builds the host arch natively
+# Both produce a native arm64 binary; fail-fast is off so one pool being
+# unavailable does not cancel the other.
 
 on:
   workflow_dispatch:
@@ -16,18 +25,27 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-macos-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-macos-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   build:
-    # GitHub-hosted macOS arm64 runners (macos-15 / macos-26) are heavily
-    # congested: jobs queue ~15 min and are then cancelled without a runner
-    # being assigned. The Intel pool is separate, so we build there and
-    # cross-compile for arm64 (see ARCHS in the build step). The resulting
-    # binary is still a native Apple Silicon build.
-    runs-on: macos-15-intel
-    timeout-minutes: 90
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: intel-cross
+            runner: macos-15-intel
+            archs: arm64
+            only_active_arch: "NO"
+          - name: arm64-native
+            runner: macos-26
+            archs: arm64
+            only_active_arch: "YES"
 
     steps:
       - name: Checkout
@@ -43,6 +61,7 @@ jobs:
           xcodebuild -version
           swift --version
           sw_vers
+          uname -m
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -53,9 +72,9 @@ jobs:
           path: |
             build/derived/SourcePackages
             ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+          key: spm-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('project.yml') }}
           restore-keys: |
-            spm-${{ runner.os }}-
+            spm-${{ runner.os }}-${{ matrix.name }}-
 
       - name: Generate Xcode project
         run: make generate
@@ -75,7 +94,7 @@ jobs:
       - name: Patch LocalLLMClient for Release linkage
         run: ./Tools/patch_llm_client.sh
 
-      - name: Build Release app (cross-compile arm64 on Intel runner)
+      - name: Build Release app
         run: |
           xcodebuild \
             -project FastLang.xcodeproj \
@@ -85,8 +104,8 @@ jobs:
             -skipMacroValidation \
             -skipPackagePluginValidation \
             -onlyUsePackageVersionsFromResolvedFile \
-            ONLY_ACTIVE_ARCH=NO \
-            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=${{ matrix.only_active_arch }} \
+            ARCHS=${{ matrix.archs }} \
             TELEMETRY_API_DOMAIN="" \
             TELEMETRY_API_TOKEN="" \
             build
@@ -99,12 +118,12 @@ jobs:
           codesign -dv "$APP" 2>&1 || true
           echo "== architecture =="
           lipo -archs "$APP/Contents/MacOS/FastLang" || true
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "FastLang-macos-${GITHUB_SHA::7}.zip"
-          ls -lh "FastLang-macos-${GITHUB_SHA::7}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "FastLang-macos-${{ matrix.name }}.zip"
+          ls -lh "FastLang-macos-${{ matrix.name }}.zip"
 
       - name: Upload app artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FastLang-macos-${{ github.sha }}
-          path: FastLang-macos-*.zip
+          name: FastLang-macos-${{ matrix.name }}-${{ github.sha }}
+          path: FastLang-macos-${{ matrix.name }}.zip
           retention-days: 14
