@@ -21,7 +21,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # GitHub-hosted macOS arm64 runners (macos-15 / macos-26) are heavily
+    # congested: jobs queue ~15 min and are then cancelled without a runner
+    # being assigned. The Intel pool is separate, so we build there and
+    # cross-compile for arm64 (see ARCHS in the build step). The resulting
+    # binary is still a native Apple Silicon build.
+    runs-on: macos-15-intel
     timeout-minutes: 90
 
     steps:
@@ -70,7 +75,7 @@ jobs:
       - name: Patch LocalLLMClient for Release linkage
         run: ./Tools/patch_llm_client.sh
 
-      - name: Build Release app
+      - name: Build Release app (cross-compile arm64 on Intel runner)
         run: |
           xcodebuild \
             -project FastLang.xcodeproj \
@@ -80,7 +85,8 @@ jobs:
             -skipMacroValidation \
             -skipPackagePluginValidation \
             -onlyUsePackageVersionsFromResolvedFile \
-            ONLY_ACTIVE_ARCH=YES \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
             TELEMETRY_API_DOMAIN="" \
             TELEMETRY_API_TOKEN="" \
             build
