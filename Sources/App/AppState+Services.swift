@@ -637,6 +637,9 @@ extension AppState {
 
     /// Persists config and selectively reconstructs only changed services.
     func saveSettings() async {
+        // Keychain first: if this fails it logs internally and never blocks
+        // saving the rest of the preferences.
+        APIKeyStore.save(config.llm.openaiApiKey)
         do {
             try config.save(to: dirs.settingsPath)
             logger.info("Config saved")

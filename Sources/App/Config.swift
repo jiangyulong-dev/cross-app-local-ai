@@ -56,7 +56,7 @@ struct Config: Codable, Equatable {
             errors.append("Model ID must not be empty")
         }
 
-        var validProviders = ["local_llamacpp", "mock"]
+        var validProviders = ["local_llamacpp", "mock", "openai_compatible"]
         #if BEDROCK_ENABLED
             validProviders.append("bedrock")
         #endif
@@ -67,6 +67,20 @@ struct Config: Codable, Equatable {
         if llm.defaultProvider == "local_llamacpp",
            llm.localModelId.isEmpty, llm.localModelPath == nil {
             errors.append("local_llamacpp provider requires either localModelId or localModelPath")
+        }
+
+        if llm.defaultProvider == "openai_compatible" {
+            if llm.openaiModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                errors.append("openai_compatible provider requires a model id")
+            }
+            let baseURL = llm.openaiBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            if baseURL.isEmpty {
+                errors.append("openai_compatible provider requires a base URL")
+            } else if let url = URL(string: baseURL),
+                      let scheme = url.scheme?.lowercased(),
+                      scheme != "http", scheme != "https" {
+                errors.append("openai_compatible base URL must use http or https")
+            }
         }
 
         #if BEDROCK_ENABLED
@@ -168,10 +182,33 @@ struct LlmConfig: Codable, Equatable {
     /// `ConfigTests` asserts the two stay in sync.
     var bedrockModelId = "us.anthropic.claude-sonnet-5-5"
 
+    // OpenAI-compatible (self-hosted / third-party) provider settings.
+    // Mirrors `OpenAICompatibleConfig` defaults; kept as literals so `Config`
+    // stays independent of the provider module.
+    var openaiBaseUrl = "http://localhost:8000/v1"
+    /// Bearer token for the OpenAI-compatible endpoint. **Not persisted to
+    /// settings.json** (see `CodingKeys`); stored in the Keychain via
+    /// `APIKeyStore` and injected into this in-memory field at launch.
+    var openaiApiKey: String?
+    var openaiModelId = ""
+
     /// The model id for the currently selected provider. Always non-empty
-    /// for a default config; both per-provider fields carry their own default.
+    /// for a default config; each per-provider field carries its own default.
     var activeModelId: String {
-        defaultProvider == "bedrock" ? bedrockModelId : localModelId
+        switch defaultProvider {
+        case "bedrock": bedrockModelId
+        case "openai_compatible": openaiModelId
+        default: localModelId
+        }
+    }
+
+    /// Keys persisted to settings.json. `openaiApiKey` is intentionally
+    /// absent: it lives in the Keychain (`APIKeyStore`) and is never written
+    /// to disk by `Config.save`.
+    enum CodingKeys: String, CodingKey {
+        case defaultProvider, region, awsProfile, maxTokens, temperature, timeoutSeconds
+        case localModelId, localModelPath, localGpuLayers, localContextSize, bedrockModelId
+        case openaiBaseUrl, openaiModelId
     }
 
     init() {}
@@ -197,6 +234,22 @@ struct LlmConfig: Codable, Equatable {
         localContextSize = try c.decodeIfPresent(UInt32.self, forKey: .localContextSize) ?? 4096
         bedrockModelId = try c.decodeIfPresent(String.self, forKey: .bedrockModelId)
             ?? "us.anthropic.claude-sonnet-5-5"
+        openaiBaseUrl = try c.decodeIfPresent(String.self, forKey: .openaiBaseUrl)
+            ?? "http://localhost:8000/v1"
+        openaiModelId = try c.decodeIfPresent(String.self, forKey: .openaiModelId) ?? ""
+    }
+}
+
+extension LlmConfig {
+    /// Human-readable provider name for the menu bar and logs.
+    var providerDisplayName: String {
+        switch defaultProvider {
+        case "local_llamacpp": "Local (llama.cpp)"
+        case "bedrock": "AWS Bedrock"
+        case "openai_compatible": "OpenAI-Compatible"
+        case "mock": "Mock"
+        default: defaultProvider
+        }
     }
 }
 

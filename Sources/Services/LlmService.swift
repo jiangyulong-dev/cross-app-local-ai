@@ -42,6 +42,11 @@ struct LlmServiceConfig: Equatable {
     var localGpuLayers: UInt32 = 999
     var localContextSize: UInt32 = 4096
     var bedrockModelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    // OpenAI-compatible provider (self-hosted / third-party endpoint).
+    var openaiBaseUrl = "http://localhost:8000/v1"
+    var openaiApiKey: String?
+    var openaiModelId = ""
+    var timeoutSeconds = 30
 }
 
 // MARK: - LlmService
@@ -182,6 +187,10 @@ actor LlmService {
         #endif
         case "mock":
             MockLlmProvider().availableModels()
+        case "openai_compatible":
+            // The model id is free text in Settings (self-hosted servers
+            // expose arbitrary names), so there is no static catalog.
+            []
         default:
             []
         }
@@ -232,6 +241,29 @@ actor LlmService {
                 return FailedInitLlmProvider(
                     error: .providerInitFailed(
                         modelId: activeModelId,
+                        underlying: error.localizedDescription
+                    )
+                )
+            }
+        case "openai_compatible":
+            do {
+                let providerConfig = OpenAICompatibleConfig(
+                    baseURL: config.openaiBaseUrl,
+                    apiKey: config.openaiApiKey,
+                    modelId: config.openaiModelId,
+                    maxTokens: config.maxTokens,
+                    temperature: config.temperature,
+                    timeoutSeconds: config.timeoutSeconds
+                )
+                return try OpenAICompatibleProvider(config: providerConfig)
+            } catch {
+                logger
+                    .error(
+                        "Failed to create OpenAICompatibleProvider: \(error.localizedDescription). LLM will surface providerInitFailed errors."
+                    )
+                return FailedInitLlmProvider(
+                    error: .providerInitFailed(
+                        modelId: config.openaiModelId,
                         underlying: error.localizedDescription
                     )
                 )

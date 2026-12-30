@@ -32,7 +32,7 @@ struct FastLangApp: App {
     var body: some Scene {
         MenuBarExtra {
             MenuBarView(
-                providerName: appState.config.llm.defaultProvider,
+                providerName: appState.config.llm.providerDisplayName,
                 isGenerating: appState.isGenerating,
                 isRecording: appState.isRecording,
                 isTranscribing: appState.isTranscribing,

@@ -157,12 +157,13 @@ struct SettingsView: View {
             Section("Provider") {
                 Picker("Provider", selection: $config.llm.defaultProvider) {
                     Text("Local (llama.cpp)").tag("local_llamacpp")
+                    Text("OpenAI-Compatible").tag("openai_compatible")
                     #if BEDROCK_ENABLED
                         Text("AWS Bedrock").tag("bedrock")
                     #endif
                 }
 
-                if !availableLlmModels.isEmpty {
+                if config.llm.defaultProvider != "openai_compatible", !availableLlmModels.isEmpty {
                     // Binds to the active provider's own model field, so the
                     // selection is always a valid tag for the shown options —
                     // no cross-provider mismatch or "invalid selection" churn.
@@ -200,6 +201,45 @@ struct SettingsView: View {
 
             if config.llm.defaultProvider == "local_llamacpp" {
                 modelStatusSection
+            }
+
+            if config.llm.defaultProvider == "openai_compatible" {
+                Section("OpenAI-Compatible API") {
+                    TextField(
+                        "Base URL",
+                        text: $config.llm.openaiBaseUrl,
+                        prompt: Text("http://localhost:8000/v1")
+                    )
+                    .multilineTextAlignment(.leading)
+                    .textFieldStyle(.roundedBorder)
+
+                    TextField(
+                        "Model",
+                        text: $config.llm.openaiModelId,
+                        prompt: Text("Model id, e.g. Qwen2.5-14B-Instruct")
+                    )
+                    .multilineTextAlignment(.leading)
+                    .textFieldStyle(.roundedBorder)
+
+                    SecureField(
+                        "API Key (optional)",
+                        text: Binding(
+                            get: { config.llm.openaiApiKey ?? "" },
+                            set: { config.llm.openaiApiKey = $0.isEmpty ? nil : $0 }
+                        ),
+                        prompt: Text("Leave empty for local servers without auth")
+                    )
+                    .multilineTextAlignment(.leading)
+                    .textFieldStyle(.roundedBorder)
+
+                    Text(
+                        "Requests are sent to <Base URL>/chat/completions. "
+                            + "A base URL usually ends in /v1 (vLLM: http://localhost:8000/v1, Ollama: http://localhost:11434/v1). "
+                            + "The API key is kept in the macOS Keychain, not in settings.json."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
 
             #if BEDROCK_ENABLED
@@ -295,15 +335,17 @@ struct SettingsView: View {
     private var activeModelBinding: Binding<String> {
         Binding(
             get: {
-                config.llm.defaultProvider == "bedrock"
-                    ? config.llm.bedrockModelId
-                    : config.llm.localModelId
+                switch config.llm.defaultProvider {
+                case "bedrock": return config.llm.bedrockModelId
+                case "openai_compatible": return config.llm.openaiModelId
+                default: return config.llm.localModelId
+                }
             },
             set: { newValue in
-                if config.llm.defaultProvider == "bedrock" {
-                    config.llm.bedrockModelId = newValue
-                } else {
-                    config.llm.localModelId = newValue
+                switch config.llm.defaultProvider {
+                case "bedrock": config.llm.bedrockModelId = newValue
+                case "openai_compatible": config.llm.openaiModelId = newValue
+                default: config.llm.localModelId = newValue
                 }
             }
         )

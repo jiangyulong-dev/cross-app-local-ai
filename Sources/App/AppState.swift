@@ -269,7 +269,10 @@ final class AppState {
         }
         self.dirs = resolvedDirs
 
-        let loadedConfig = Config.load(from: resolvedDirs.settingsPath)
+        var loadedConfig = Config.load(from: resolvedDirs.settingsPath)
+        // The OpenAI-compatible API key is never stored in settings.json;
+        // hydrate it from the Keychain for the lifetime of this process.
+        loadedConfig.llm.openaiApiKey = APIKeyStore.load()
         self.config = loadedConfig
         self.quickPrompts = QuickPrompts.load(from: resolvedDirs.quickPromptsPath)
         self.history = History.load(from: resolvedDirs.sessionsPath)
@@ -425,6 +428,11 @@ final class AppState {
     ///    want them to see they can redownload).
     /// 4. **All cached**: nothing to do.
     private func handleFirstLaunchFlows() async {
+        // These flows only concern the bundled local model. Remote providers
+        // (OpenAI-compatible, Bedrock) have nothing to download, so don't
+        // prompt for a local model while one of them is selected.
+        guard config.llm.defaultProvider == "local_llamacpp" else { return }
+
         let pkgChoseModel = applyPkgModelMarker()
         // First-launch flow concerns the local model download specifically.
         let activeModelId = config.llm.localModelId
@@ -738,7 +746,11 @@ final class AppState {
             localModelPath: config.llm.localModelPath,
             localGpuLayers: config.llm.localGpuLayers,
             localContextSize: config.llm.localContextSize,
-            bedrockModelId: config.llm.bedrockModelId
+            bedrockModelId: config.llm.bedrockModelId,
+            openaiBaseUrl: config.llm.openaiBaseUrl,
+            openaiApiKey: config.llm.openaiApiKey,
+            openaiModelId: config.llm.openaiModelId,
+            timeoutSeconds: config.llm.timeoutSeconds
         )
     }
 

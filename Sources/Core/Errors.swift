@@ -45,7 +45,7 @@ enum LlmError: LocalizedError, Equatable {
 
     var suggestedAction: String? {
         switch self {
-        case .authentication: "Check your AWS credentials in Settings"
+        case .authentication: "Check your credentials or API key in Settings"
         case .rateLimit: "Wait and retry"
         case .modelNotFound: "Select a different model in Settings"
         case .modelNotInstalled: "Open Settings to download it"
